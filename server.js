@@ -1,9 +1,11 @@
 import express from 'express';
 import session from 'express-session';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DB_FILE = path.join(__dirname, 'users.json');
 const app = express();
 
 app.use(express.json({ limit: '5mb' }));
@@ -24,12 +26,50 @@ app.use(session({
   cookie: { secure: false },
 }));
 
-// In-memory store: { username, descriptors: number[][] }
-// Multiple descriptors per user dramatically improves match accuracy.
-const users = [];
+// Persistent store — loaded from disk on startup, written on every registration.
+function loadUsers() {
+  try {
+    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  } catch {
+    return []; // file doesn't exist yet on first run
+  }
+}
+
+function saveUsers(users) {
+  fs.writeFileSync(DB_FILE, JSON.stringify(users, null, 2), 'utf8');
+}
+
+const users = loadUsers();
+console.log(`[startup] ${users.length} registered user(s) loaded from disk`);
 
 function euclidean(a, b) {
   return Math.sqrt(a.reduce((sum, v, i) => sum + (v - b[i]) ** 2, 0));
+}
+
+// Average all descriptors into one representative vector for a user
+function meanDescriptor(descriptors) {
+  const len = descriptors[0].length;
+  const mean = new Array(len).fill(0);
+  for (const d of descriptors) {
+    for (let i = 0; i < len; i++) mean[i] += d[i];
+  }
+  return mean.map(v => v / descriptors.length);
+}
+
+// Check if a set of incoming descriptors belongs to a face already registered
+// under a DIFFERENT username. Returns the conflicting username or null.
+function findDuplicateFace(incomingDescriptors, selfUsername) {
+  const DUPLICATE_THRESHOLD = 0.50;
+  const incomingMean = meanDescriptor(incomingDescriptors);
+
+  for (const user of users) {
+    if (user.username === selfUsername) continue; // re-registering same name is allowed
+    const existingMean = meanDescriptor(user.descriptors);
+    if (euclidean(incomingMean, existingMean) < DUPLICATE_THRESHOLD) {
+      return user.username;
+    }
+  }
+  return null;
 }
 
 // Register: accept an array of descriptors (one per captured sample)
@@ -46,12 +86,22 @@ app.post('/face/register', (req, res) => {
     return res.status(400).json({ error: 'Each descriptor must be a 128-element array.' });
   }
 
+  // Block registration if this face already belongs to a different account
+  const duplicate = findDuplicateFace(descriptors, username.trim());
+  if (duplicate) {
+    console.log(`[register] BLOCKED — face already registered under a different account`);
+    return res.status(409).json({
+      error: 'This face is already registered under a different account. Each face can only be linked to one account.',
+    });
+  }
+
   const idx = users.findIndex(u => u.username === username.trim());
   if (idx >= 0) users.splice(idx, 1);
   users.push({ username: username.trim(), descriptors });
+  saveUsers(users);
 
-  console.log(`[register] "${username}" — ${descriptors.length} samples stored`);
-  res.json({ success: true, samples: descriptors.length });
+  console.log(`[register] "${username}" — ${descriptors.length} samples stored (total users: ${users.length})`);
+  res.json({ success: true, samples: descriptors.length, totalUsers: users.length });
 });
 
 // Login: compare one live descriptor against every stored sample for every user.
