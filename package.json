@@ -1,0 +1,14 @@
+{
+  "name": "face-login",
+  "version": "1.0.0",
+  "description": "Webcam face-recognition login system",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@vladmandic/face-api": "^1.7.14",
+    "express": "^4.18.2",
+    "express-session": "^1.17.3"
+  }
+}

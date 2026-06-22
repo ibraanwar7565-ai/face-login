@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Face Login</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="card">
+
+  <!-- Model load progress -->
+  <div class="load-bar"><div class="load-fill" id="loadFill"></div></div>
+
+  <!-- ── Main panel ── -->
+  <div id="mainPanel">
+
+    <div class="header">
+      <div class="header-icon">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="1.6">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+          <path d="M21 3h-3a2 2 0 0 1 2 2v3"/>
+          <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+          <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+          <circle cx="12" cy="12" r="3.5"/>
+          <path d="M12 5.5c.9 0 1.7.2 2.5.5"/>
+          <path d="M18 9a6.5 6.5 0 0 1-1.5 4.2"/>
+        </svg>
+      </div>
+      <h1>Face Login</h1>
+      <p>Register once — sign in instantly with your face</p>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" id="tabRegister" onclick="switchTab('register')">Register</div>
+      <div class="tab"        id="tabLogin"    onclick="switchTab('login')">Sign In</div>
+    </div>
+
+    <!-- Camera shell (shared) -->
+    <div class="cam-outer" id="camOuter">
+      <div class="cam-wrap">
+        <div class="placeholder" id="placeholder">
+          <div class="placeholder-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+          </div>
+          <p>Camera preview</p>
+        </div>
+        <div class="scan-line"></div>
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+    </div>
+
+    <!-- Face detection badge -->
+    <div class="face-badge" id="faceBadge">
+      <span class="badge-dot"></span>
+      <span id="badgeText">Camera off</span>
+      <span class="badge-spacer"></span>
+      <span class="badge-tip" id="badgeTip"></span>
+    </div>
+
+    <!-- Sample collection progress (register mode only) -->
+    <div class="sample-bar-wrap" id="sampleBarWrap">
+      <div class="sample-bar-header">
+        <span class="sample-label">Capturing samples</span>
+        <span class="sample-count" id="sampleCount">0 / 20</span>
+      </div>
+      <div class="sample-bar-track">
+        <div class="sample-bar-fill" id="sampleBarFill"></div>
+      </div>
+    </div>
+
+    <!-- ── Register panel ── -->
+    <div id="registerPanel">
+      <div class="field">
+        <label>Your Name</label>
+        <input id="regName" type="text" placeholder="Choose a username" autocomplete="username">
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="openCamBtn" onclick="openCamera('register')">
+          <span class="spinner" id="openSpinner"></span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          <span id="openCamText">Open Camera</span>
+        </button>
+        <button class="btn btn-success" id="saveBtn" onclick="startCapture()" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+          Save Face
+        </button>
+      </div>
+      <div class="status" id="regStatus"><span class="status-dot"></span><span id="regMsg"></span></div>
+    </div>
+
+    <!-- ── Login panel ── -->
+    <div id="loginPanel" style="display:none">
+      <button class="btn btn-primary" id="scanBtn" onclick="openCamera('login')">
+        <span class="spinner" id="scanSpinner"></span>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+        <span id="scanText">Scan My Face</span>
+      </button>
+      <div class="status" id="loginStatus"><span class="status-dot"></span><span id="loginMsg"></span></div>
+    </div>
+
+  </div><!-- /mainPanel -->
+
+  <!-- ── Dashboard ── -->
+  <div id="dashboard">
+    <div class="dash-avatar" id="dashAvatar">?</div>
+    <div class="dash-name" id="dashName">User</div>
+    <div class="dash-sub">Signed in with face recognition</div>
+
+    <div class="conf-wrap">
+      <div class="conf-header">
+        <span class="conf-label">Match confidence</span>
+        <span class="conf-pct" id="confPct">—%</span>
+      </div>
+      <div class="conf-track"><div class="conf-fill" id="confFill"></div></div>
+      <div>
+        <span class="conf-tag" id="confTag">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
+          Face verified
+        </span>
+      </div>
+    </div>
+
+    <button class="btn btn-ghost" onclick="logout()">Sign Out</button>
+  </div>
+
+</div><!-- /card -->
+
+<script src="/face-api.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
