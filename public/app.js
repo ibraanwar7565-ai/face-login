@@ -1,90 +1,129 @@
-// ── Constants ──────────────────────────────────────────────────────────────────
-const SAMPLE_TARGET  = 20;   // descriptors collected per registration
-const SAMPLE_MS      = 150;  // detection interval (ms) — ~6.7 fps
-const STABLE_NEEDED  = 4;    // consecutive detections before actions fire
-const LOGIN_STABLE   = 5;    // frames before auto-login attempt
+// ── Constants ─────────────────────────────────────────────────────────────────
+const SAMPLE_TARGET  = 20;
+const DETECTION_MS   = 150;
+const STABLE_LOGIN   = 5;    // consecutive frames before auto-login fires
+const STABLE_REG     = 3;    // frames before enabling save
 
 // ── Elements ──────────────────────────────────────────────────────────────────
-const video         = document.getElementById('video');
-const canvas        = document.getElementById('overlay');
-const camOuter      = document.getElementById('camOuter');
-const placeholder   = document.getElementById('placeholder');
-const faceBadge     = document.getElementById('faceBadge');
-const badgeText     = document.getElementById('badgeText');
-const badgeTip      = document.getElementById('badgeTip');
-const sampleBarWrap = document.getElementById('sampleBarWrap');
-const sampleBarFill = document.getElementById('sampleBarFill');
-const sampleCount   = document.getElementById('sampleCount');
-const loadFill      = document.getElementById('loadFill');
+const video       = document.getElementById('video');
+const canvas      = document.getElementById('overlay');
+const camCircle   = document.getElementById('camCircle');
+const camOuter    = document.getElementById('camOuter');
+const camPh       = document.getElementById('camPlaceholder');
+const statusBadge = document.getElementById('statusBadge');
+const badgeLabel  = document.getElementById('badgeLabel');
+const techLine1   = document.getElementById('techLine1');
+const techLine2   = document.getElementById('techLine2');
+const pageTitle   = document.getElementById('pageTitle');
+const pageSub     = document.getElementById('pageSub');
+const actionBtn   = document.getElementById('actionBtn');
+const actionLabel = document.getElementById('actionLabel');
+const actionSpinner = document.getElementById('actionSpinner');
+const actionIcon  = document.getElementById('actionIcon');
+const msgBox      = document.getElementById('msgBox');
+const regName     = document.getElementById('regName');
+const captureWrap = document.getElementById('captureWrap');
+const captureFill = document.getElementById('captureFill');
+const captureCount = document.getElementById('captureCount');
 
 // ── State ──────────────────────────────────────────────────────────────────────
-let modelsReady   = false;
-let stream        = null;
-let loopTimer     = null;
-let mode          = null;       // 'register' | 'login'
-let desc          = null;       // current frame descriptor (Float32Array → Array)
-let stableFrames  = 0;
-let loginFired    = false;
-
-// Registration capture state
-let capturing     = false;
-let samples       = [];
+let modelsReady  = false;
+let stream       = null;
+let loopTimer    = null;
+let mode         = 'login';   // 'login' | 'register'
+let desc         = null;      // current frame descriptor
+let stableFrames = 0;
+let loginFired   = false;
+let capturing    = false;
+let samples      = [];
+let cameraOpen   = false;
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
   loadModels();
+  setMode('login');
   fetch('/me')
     .then(r => r.ok ? r.json() : null)
     .then(d => { if (d?.username) showDashboard(d.username); })
     .catch(() => {});
 });
 
-// ── Model loading ──────────────────────────────────────────────────────────────
+// ── Model loading ─────────────────────────────────────────────────────────────
 async function loadModels() {
-  setLoad(5);
+  setTech('POINT_MAP: LOADING…', 'ENCRYPTION: ACTIVE');
+  setBadge('LOADING MODELS', false);
   try {
-    await faceapi.nets.tinyFaceDetector.loadFromUri('/models');   setLoad(38);
-    await faceapi.nets.faceLandmark68TinyNet.loadFromUri('/models'); setLoad(70);
-    await faceapi.nets.faceRecognitionNet.loadFromUri('/models');  setLoad(100);
+    await faceapi.nets.tinyFaceDetector.loadFromUri('/models');
+    await faceapi.nets.faceLandmark68TinyNet.loadFromUri('/models');
+    await faceapi.nets.faceRecognitionNet.loadFromUri('/models');
     modelsReady = true;
-    setTimeout(() => { loadFill.style.opacity = '0'; }, 500);
+    setTech('POINT_MAP: OFFLINE', 'ENCRYPTION: ACTIVE');
+    setBadge('STANDBY', false);
   } catch (e) {
-    setStatus('reg', `Model load failed: ${e.message}`, 'error');
+    showMsg('MODEL LOAD FAILED: ' + e.message, 'error');
   }
 }
-function setLoad(pct) {
-  loadFill.style.width   = pct + '%';
-  loadFill.style.opacity = '1';
-}
 
-// ── Tab switching ──────────────────────────────────────────────────────────────
-function switchTab(tab) {
+// ── Mode switching (bottom nav) ───────────────────────────────────────────────
+function setMode(m) {
   stopCamera();
-  document.getElementById('tabRegister').classList.toggle('active', tab === 'register');
-  document.getElementById('tabLogin').classList.toggle('active', tab === 'login');
-  document.getElementById('registerPanel').style.display = tab === 'register' ? 'block' : 'none';
-  document.getElementById('loginPanel').style.display    = tab === 'login'    ? 'block' : 'none';
-  clearStatus('reg');
-  clearStatus('login');
+  mode = m;
+
+  // Nav highlight
+  document.getElementById('navLogin').style.boxShadow =
+    m === 'login' ? '0 0 24px rgba(0,229,255,.45), 0 4px 16px rgba(0,229,255,.3)' : 'none';
+  document.getElementById('navRegister').className = m === 'register' ? 'nav-btn active-nav' : 'nav-btn';
+
+  if (m === 'login') {
+    pageTitle.textContent = 'Verifying Identity';
+    pageSub.textContent   = 'Position your face within the frame';
+    regName.classList.remove('visible');
+    actionLabel.textContent = 'Use Passcode';
+    actionBtn.disabled = false;
+    actionBtn.className = 'action-btn';
+    setTech('POINT_MAP: OFFLINE', 'ENCRYPTION: ACTIVE');
+    setBadge('STANDBY', false);
+    showMsg('');
+  } else {
+    pageTitle.textContent = 'Register Identity';
+    pageSub.textContent   = 'We\'ll scan your face and link it to your name';
+    regName.classList.add('visible');
+    actionLabel.textContent = 'Open Scanner';
+    actionBtn.disabled = false;
+    actionBtn.className = 'action-btn primary-action';
+    setTech('POINT_MAP: OFFLINE', 'ENCRYPTION: ACTIVE');
+    setBadge('STANDBY', false);
+    showMsg('');
+  }
 }
 
-// ── Camera lifecycle ──────────────────────────────────────────────────────────
-async function openCamera(m) {
-  if (!modelsReady) {
-    setStatus(m === 'register' ? 'reg' : 'login', 'Models are still loading — please wait a moment.', 'info');
-    return;
+function handleAction() {
+  if (mode === 'login') {
+    // "Use Passcode" → switch to register
+    setMode('register');
+  } else {
+    // "Open Scanner" → start camera in register mode
+    openCamera();
   }
+}
 
-  mode        = m;
+function showSettings() {
+  setMode('login');
+  showMsg('SETTINGS: COMING SOON', 'info');
+}
+
+// ── Camera ────────────────────────────────────────────────────────────────────
+async function openCamera() {
+  if (!modelsReady) { showMsg('MODELS LOADING — PLEASE WAIT', 'info'); return; }
+
+  stopCamera();
   loginFired  = false;
   stableFrames = 0;
   desc        = null;
   samples     = [];
   capturing   = false;
 
-  const statusEl = m === 'register' ? 'reg' : 'login';
-
-  setBtnLoading(m, true);
+  setBtnLoading(true);
 
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -92,27 +131,37 @@ async function openCamera(m) {
       audio: false,
     });
   } catch {
-    setStatus(statusEl, 'Camera access denied — please allow camera permission and retry.', 'error');
-    setBtnLoading(m, false);
+    showMsg('CAMERA ACCESS DENIED', 'error');
+    setBtnLoading(false);
     return;
   }
 
   video.srcObject = stream;
   video.style.display = 'block';
-  placeholder.style.display = 'none';
-  setCamState('scanning');
+  camPh.style.display = 'none';
+  camCircle.classList.add('scanning');
+  cameraOpen = true;
 
   await new Promise(r => { video.onloadedmetadata = r; });
   video.play();
 
-  canvas.width  = video.videoWidth  || 640;
-  canvas.height = video.videoHeight || 480;
+  // Set canvas to match circle display size
+  canvas.width  = camCircle.offsetWidth;
+  canvas.height = camCircle.offsetHeight;
 
-  setBtnLoading(m, false);
+  setBtnLoading(false);
+  setBadge('SCANNING…', true);
+  setTech('POINT_MAP: CALIBRATING', 'ENCRYPTION: ACTIVE');
 
-  if (m === 'login') setStatus('login', 'Position your face in the frame…', 'info');
+  if (mode === 'login') {
+    actionLabel.textContent = 'Stop Scanner';
+    actionBtn.onclick = stopCamera;
+  } else {
+    actionLabel.textContent = 'Save My Face';
+    actionBtn.disabled = true;
+    actionBtn.onclick = startCapture;
+  }
 
-  setBadge('scanning', 'Detecting face…');
   startLoop();
 }
 
@@ -120,26 +169,36 @@ function stopCamera() {
   stopLoop();
   stream?.getTracks().forEach(t => t.stop());
   stream = null;
+
   video.srcObject = null;
   video.style.display = 'none';
-  placeholder.style.display = 'flex';
-  setCamState('');
-  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  camPh.style.display = 'flex';
+  camCircle.className = 'cam-circle';
+  camOuter.classList.remove('face-on');
+  cameraOpen = false;
 
   desc         = null;
   stableFrames = 0;
   loginFired   = false;
   capturing    = false;
   samples      = [];
-  mode         = null;
 
-  setBadge('off', 'Camera off');
-  hideSampleBar();
-  document.getElementById('saveBtn').disabled = true;
+  captureWrap.classList.remove('visible');
+  setBadge('STANDBY', false);
+  setTech('POINT_MAP: OFFLINE', 'ENCRYPTION: ACTIVE');
+
+  // Restore default action button
+  actionBtn.onclick = handleAction;
+  actionBtn.disabled = false;
+  if (mode === 'login') {
+    actionLabel.textContent = 'Use Passcode';
+  } else {
+    actionLabel.textContent = 'Open Scanner';
+  }
 }
 
 // ── Detection loop ────────────────────────────────────────────────────────────
-function startLoop() { loopTimer = setInterval(runDetection, SAMPLE_MS); }
+function startLoop() { loopTimer = setInterval(runDetection, DETECTION_MS); }
 function stopLoop()  { clearInterval(loopTimer); loopTimer = null; }
 
 async function runDetection() {
@@ -150,57 +209,53 @@ async function runDetection() {
     .withFaceLandmarks(true)
     .withFaceDescriptor();
 
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
 
   if (result) {
     stableFrames = Math.min(stableFrames + 1, 99);
     desc = Array.from(result.descriptor);
 
-    const sx = canvas.width  / (video.videoWidth  || canvas.width);
-    const sy = canvas.height / (video.videoHeight || canvas.height);
-    const b  = result.detection.box;
-    const score = result.detection.score;
+    camCircle.classList.remove('scanning');
+    camCircle.classList.add('face-on');
+    camOuter.classList.add('face-on');
 
-    drawBrackets(ctx, {
-      x: b.x * sx, y: b.y * sy,
-      w: b.width * sx, h: b.height * sy,
-    }, score);
-
-    // Update badge
-    const conf = Math.round(score * 100);
-    setBadge('detected', `Face detected · ${conf}% clarity`);
-    setCamState('detected');
+    const score = Math.round(result.detection.score * 100);
+    setBadge(`FACE LOCKED · ${score}%`, true);
+    setTech('POINT_MAP: LOCKED', 'ENCRYPTION: ACTIVE', true);
 
     onFaceDetected();
   } else {
     stableFrames = 0;
-    desc         = null;
-    setBadge('scanning', 'Looking for face…');
-    setCamState('scanning');
+    desc = null;
+    camCircle.classList.remove('face-on');
+    camCircle.classList.add('scanning');
+    camOuter.classList.remove('face-on');
+    setBadge('SCANNING…', true);
+    setTech('POINT_MAP: CALIBRATING', 'ENCRYPTION: ACTIVE');
     onNoFace();
   }
 }
 
 function onFaceDetected() {
   if (mode === 'register') {
-    document.getElementById('saveBtn').disabled = false;
+    if (stableFrames >= STABLE_REG) actionBtn.disabled = false;
 
-    if (capturing) {
-      // Auto-collect samples
-      if (samples.length < SAMPLE_TARGET) {
-        samples.push([...desc]);
-        updateSampleBar(samples.length, SAMPLE_TARGET);
-      }
+    if (capturing && samples.length < SAMPLE_TARGET) {
+      samples.push([...desc]);
+      const pct = (samples.length / SAMPLE_TARGET) * 100;
+      captureFill.style.width = pct + '%';
+      captureCount.textContent = `${samples.length} / ${SAMPLE_TARGET}`;
+
       if (samples.length >= SAMPLE_TARGET) {
         capturing = false;
         stopLoop();
+        setTech('POINT_MAP: RECORDING COMPLETE', 'ENCRYPTION: ACTIVE', true);
         sendRegistration();
       }
     }
   }
 
-  if (mode === 'login' && stableFrames >= LOGIN_STABLE && !loginFired) {
+  if (mode === 'login' && stableFrames >= STABLE_LOGIN && !loginFired) {
     loginFired = true;
     performLogin();
   }
@@ -208,34 +263,35 @@ function onFaceDetected() {
 
 function onNoFace() {
   if (mode === 'register') {
-    document.getElementById('saveBtn').disabled = true;
-    if (capturing) setBadge('scanning', 'Face lost — hold still');
+    actionBtn.disabled = true;
+    if (capturing) setBadge('FACE LOST — HOLD STILL', true);
   }
   if (mode === 'login' && loginFired) {
-    // Reset login if face disappears (allow retry)
     loginFired = false;
-    setStatus('login', 'Face lost — look at the camera again.', 'info');
   }
 }
 
 // ── Register ──────────────────────────────────────────────────────────────────
 function startCapture() {
-  const name = document.getElementById('regName').value.trim();
-  if (!name)  { setStatus('reg', 'Enter a username first.', 'error'); return; }
-  if (!desc)  { setStatus('reg', 'No face in frame — wait for detection.', 'error'); return; }
+  const name = regName.value.trim();
+  if (!name)  { showMsg('ENTER A USERNAME FIRST', 'error'); return; }
+  if (!desc)  { showMsg('NO FACE DETECTED', 'error'); return; }
 
   samples   = [];
   capturing = true;
+  captureWrap.classList.add('visible');
+  captureFill.style.width  = '0%';
+  captureCount.textContent = '0 / 20';
+  actionBtn.disabled = true;
 
-  document.getElementById('saveBtn').disabled = true;
-  setCamState('capturing');
-  showSampleBar();
-  setStatus('reg', 'Hold still — collecting face samples…', 'info');
+  setBadge('CAPTURING…', true);
+  setTech('POINT_MAP: RECORDING', 'ENCRYPTION: ACTIVE', true);
+  showMsg('HOLD STILL — COLLECTING FACE DATA', 'info');
 }
 
 async function sendRegistration() {
-  const name = document.getElementById('regName').value.trim();
-  setStatus('reg', `Saving ${samples.length} samples for "${name}"…`, 'info');
+  const name = regName.value.trim();
+  showMsg(`SAVING ${samples.length} SAMPLES FOR "${name.toUpperCase()}"…`, 'info');
 
   try {
     const res  = await fetch('/face/register', {
@@ -246,22 +302,26 @@ async function sendRegistration() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
 
-    hideSampleBar();
-    setStatus('reg', `"${name}" registered with ${data.samples} samples. Switch to Sign In.`, 'success');
+    captureWrap.classList.remove('visible');
+    setTech('POINT_MAP: REGISTERED', 'ENCRYPTION: ACTIVE', true);
+    showMsg(`"${name.toUpperCase()}" REGISTERED — ${data.samples} SAMPLES STORED`, 'success');
+    regName.value = '';
     stopCamera();
-    setTimeout(() => switchTab('login'), 2200);
+    setTimeout(() => setMode('login'), 2500);
   } catch (e) {
-    setStatus('reg', e.message || 'Registration failed.', 'error');
     capturing = false;
-    hideSampleBar();
+    captureWrap.classList.remove('visible');
+    showMsg(e.message.toUpperCase(), 'error');
     startLoop();
+    actionBtn.disabled = false;
   }
 }
 
 // ── Login ─────────────────────────────────────────────────────────────────────
 async function performLogin() {
   stopLoop();
-  setStatus('login', 'Matching face against registered users…', 'info');
+  setBadge('MATCHING…', true);
+  setTech('POINT_MAP: COMPARING', 'ENCRYPTION: ACTIVE');
 
   try {
     const res  = await fetch('/face/login', {
@@ -272,17 +332,20 @@ async function performLogin() {
     const data = await res.json();
 
     if (!res.ok) {
-      setStatus('login', data.error || 'Face not recognised.', 'error');
+      setBadge('NO MATCH', true);
+      setTech('POINT_MAP: FAILED', 'ENCRYPTION: ACTIVE');
+      showMsg(data.error?.toUpperCase() || 'FACE NOT RECOGNISED', 'error');
       setTimeout(() => {
-        if (mode === 'login') { loginFired = false; startLoop(); }
+        if (cameraOpen) { loginFired = false; startLoop(); }
       }, 3000);
       return;
     }
 
-    stopCamera();
-    showDashboard(data.username, data.confidence);
+    setTech('POINT_MAP: VERIFIED', 'ENCRYPTION: CONFIRMED', true);
+    setBadge('IDENTITY CONFIRMED', true);
+    setTimeout(() => { stopCamera(); showDashboard(data.username, data.confidence); }, 600);
   } catch (e) {
-    setStatus('login', 'Error: ' + e.message, 'error');
+    showMsg('ERROR: ' + e.message.toUpperCase(), 'error');
     loginFired = false;
     startLoop();
   }
@@ -291,105 +354,52 @@ async function performLogin() {
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 function showDashboard(username, confidence) {
   document.getElementById('mainPanel').style.display = 'none';
+  document.querySelector('.bottom-nav').style.display = 'none';
+
   const dash = document.getElementById('dashboard');
-  dash.style.display = 'block';
+  dash.style.display = 'flex';
 
   document.getElementById('dashAvatar').textContent = username[0].toUpperCase();
   document.getElementById('dashName').textContent   = username;
 
-  const pct  = confidence ?? 0;
-  document.getElementById('confPct').textContent  = `${pct}%`;
-  document.getElementById('confTag').innerHTML    =
-    `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
-     ${pct >= 80 ? 'High confidence match' : pct >= 60 ? 'Good match' : 'Matched'}`;
+  const pct = confidence ?? 0;
+  document.getElementById('confPct').textContent    = `${pct}%`;
+  document.getElementById('dashSession').textContent =
+    pct >= 80 ? 'HIGH INTEGRITY' : pct >= 60 ? 'GOOD MATCH' : 'VERIFIED';
 
-  // Animate fill after paint
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      document.getElementById('confFill').style.width = pct + '%';
-    });
-  });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.getElementById('confFill').style.width = pct + '%';
+  }));
 }
 
 async function logout() {
   await fetch('/logout', { method: 'POST' });
   document.getElementById('dashboard').style.display = 'none';
-  document.getElementById('mainPanel').style.display = 'block';
-  switchTab('login');
-}
-
-// ── Canvas drawing ────────────────────────────────────────────────────────────
-function drawBrackets(ctx, { x, y, w, h }, score) {
-  const arm    = Math.min(w, h) * 0.2;
-  const green  = `rgba(34,197,94,${0.6 + score * 0.4})`;
-  const glow   = 'rgba(34,197,94,0.35)';
-
-  // Subtle box fill
-  ctx.fillStyle = 'rgba(34,197,94,0.04)';
-  ctx.fillRect(x, y, w, h);
-
-  // Bracket corners
-  ctx.lineWidth   = 2.5;
-  ctx.strokeStyle = green;
-  ctx.shadowColor = glow;
-  ctx.shadowBlur  = 10;
-
-  const corners = [
-    [x,     y,     arm, 0,   0,   arm],
-    [x + w, y,    -arm, 0,   0,   arm],
-    [x,     y + h, arm, 0,   0,  -arm],
-    [x + w, y + h,-arm, 0,   0,  -arm],
-  ];
-  for (const [cx, cy, dx1, dy1, dx2, dy2] of corners) {
-    ctx.beginPath();
-    ctx.moveTo(cx + dx1, cy + dy1);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + dx2, cy + dy2);
-    ctx.stroke();
-  }
-  ctx.shadowBlur = 0;
+  document.querySelector('.bottom-nav').style.display = 'flex';
+  document.getElementById('mainPanel').style.display = 'flex';
+  setMode('login');
 }
 
 // ── UI helpers ────────────────────────────────────────────────────────────────
-function setCamState(state) {
-  camOuter.className = 'cam-outer' + (state ? ' ' + state : '');
+function setBadge(text, active) {
+  badgeLabel.textContent = text;
+  statusBadge.className  = 'status-badge' + (active ? ' active' : '');
 }
 
-function setBadge(state, text) {
-  faceBadge.className = 'face-badge' + (state === 'detected' ? ' detected' : state === 'scanning' ? ' scanning' : '');
-  badgeText.textContent = text;
+function setTech(line1, line2, lit = false) {
+  techLine1.textContent = line1;
+  techLine2.textContent = line2;
+  techLine1.className = 'tech-line' + (lit ? ' lit' : '');
 }
 
-function showSampleBar() { sampleBarWrap.classList.add('visible'); updateSampleBar(0, SAMPLE_TARGET); }
-function hideSampleBar()  { sampleBarWrap.classList.remove('visible'); }
-function updateSampleBar(n, total) {
-  const pct = (n / total) * 100;
-  sampleBarFill.style.width   = pct + '%';
-  sampleCount.textContent     = `${n} / ${total}`;
+function showMsg(text, type = '') {
+  msgBox.textContent  = text;
+  msgBox.className    = 'msg' + (type ? ' ' + type : '');
 }
 
-function setStatus(panel, msg, type) {
-  const id = panel === 'reg' ? 'regStatus' : 'loginStatus';
-  const msgId = panel === 'reg' ? 'regMsg' : 'loginMsg';
-  const el = document.getElementById(id);
-  el.className = `status ${type} show`;
-  document.getElementById(msgId).textContent = msg;
-}
-
-function clearStatus(panel) {
-  const id = panel === 'reg' ? 'regStatus' : 'loginStatus';
-  const el = document.getElementById(id);
-  el.className = 'status';
-}
-
-function setBtnLoading(m, loading) {
-  if (m === 'register') {
-    document.getElementById('openCamBtn').disabled    = loading;
-    document.getElementById('openSpinner').style.display = loading ? 'block' : 'none';
-    document.getElementById('openCamText').textContent   = loading ? 'Opening…' : 'Open Camera';
-  } else {
-    document.getElementById('scanBtn').disabled       = loading;
-    document.getElementById('scanSpinner').style.display = loading ? 'block' : 'none';
-    document.getElementById('scanText').textContent      = loading ? 'Opening…' : 'Scan My Face';
-  }
+function setBtnLoading(on) {
+  actionSpinner.style.display = on ? 'block' : 'none';
+  actionIcon.style.display    = on ? 'none'  : 'inline';
+  actionBtn.disabled          = on;
+  actionLabel.textContent     = on ? 'OPENING…' : actionLabel.textContent;
 }
